@@ -64,16 +64,16 @@ def get_user_profile(usuario_id: int) -> UserSkillProfile:
     for r in rows:
         m = r._mapping
         skills[m["slug"]] = SkillState(
-            habilidad_id     = m["habilidad_id"],
-            slug             = m["slug"],
-            xp_total         = m["xp_total"] or 0,
-            nivel            = m["nivel"] or 0,
-            confianza        = float(m["confianza"]),
-            velocidad        = float(m["velocidad"]),
-            tendencia_ia     = m["tendencia_ia"],
-            aptitud_predicha = float(m["aptitud_predicha"]) if m["aptitud_predicha"] else None,
-            fuentes_evidencia= m["fuentes_evidencia"] if isinstance(m["fuentes_evidencia"], list)
-                               else json.loads(m["fuentes_evidencia"]),
+            habilidad_id      = m["habilidad_id"],
+            slug              = m["slug"],
+            xp_total          = m["xp_total"] or 0,
+            nivel             = m["nivel"] or 0,
+            confianza         = float(m["confianza"]),
+            velocidad         = float(m["velocidad"]),
+            tendencia_ia      = m["tendencia_ia"],
+            aptitud_predicha  = float(m["aptitud_predicha"]) if m["aptitud_predicha"] else None,
+            fuentes_evidencia = m["fuentes_evidencia"] if isinstance(m["fuentes_evidencia"], list)
+                                else json.loads(m["fuentes_evidencia"]),
             ultimo_inferido_en = m["ultimo_inferido_en"],
         )
 
@@ -99,7 +99,7 @@ def upsert_skill(usuario_id: int, habilidad_id: int, updates: dict):
             VALUES
               (:uid, :hid, :xp, :nivel,
                :confianza, :velocidad, :tendencia,
-               :aptitud, :fuentes::jsonb, now())
+               :aptitud, CAST(:fuentes AS jsonb), now())
             ON CONFLICT ON CONSTRAINT uq_habilidades_usuario_uid_hid DO UPDATE SET
               xp_total           = EXCLUDED.xp_total,
               nivel              = EXCLUDED.nivel,
@@ -110,10 +110,10 @@ def upsert_skill(usuario_id: int, habilidad_id: int, updates: dict):
               fuentes_evidencia  = EXCLUDED.fuentes_evidencia,
               ultimo_inferido_en = now()
         """), {
-            "uid":      usuario_id,
-            "hid":      habilidad_id,
-            "xp":       updates.get("xp_total", 0),
-            "nivel":    updates.get("nivel", 0),
+            "uid":       usuario_id,
+            "hid":       habilidad_id,
+            "xp":        updates.get("xp_total", 0),
+            "nivel":     updates.get("nivel", 0),
             "confianza": updates.get("confianza", 0.0),
             "velocidad": updates.get("velocidad", 0.0),
             "tendencia": updates.get("tendencia_ia", "unknown"),
@@ -133,7 +133,7 @@ def save_onboarding_session(usuario_id: int, respuestas: dict,
             INSERT INTO sesiones_onboarding_habilidades
               (usuario_id, respuestas, habilidades_inferidas, confianza_global)
             VALUES
-              (:uid, :resp::jsonb, :skills::jsonb, :conf)
+              (:uid, CAST(:resp AS jsonb), CAST(:skills AS jsonb), :conf)
         """), {
             "uid":    usuario_id,
             "resp":   json.dumps(respuestas),
@@ -151,7 +151,27 @@ def save_onboarding_session(usuario_id: int, respuestas: dict,
 # Inference log
 # ──────────────────────────────────────────────
 
-def log_inference(result: InferenceResult):
+def log_inference(result):
+    """
+    Accepts either an InferenceResult dataclass or a plain dict.
+    Dict keys: usuario_id, tipo_fuente, referencia_id,
+               habilidades_raw, confianza, tiempo_ms
+    """
+    if isinstance(result, dict):
+        uid  = result["usuario_id"]
+        tipo = result["tipo_fuente"]
+        ref  = result.get("referencia_id")
+        raw  = json.dumps(result.get("habilidades_raw", {}))
+        conf = result.get("confianza", 0.5)
+        ms   = result.get("tiempo_ms", 0)
+    else:
+        uid  = result.usuario_id
+        tipo = result.tipo_fuente
+        ref  = result.referencia_id
+        raw  = json.dumps(result.skills_raw)
+        conf = result.confianza
+        ms   = result.tiempo_ms
+
     with engine.begin() as conn:
         conn.execute(text("""
             INSERT INTO inferencias_habilidades
@@ -159,14 +179,14 @@ def log_inference(result: InferenceResult):
                habilidades_raw, confianza, modelo_version, tiempo_ms)
             VALUES
               (:uid, :tipo, :ref,
-               :raw::jsonb, :conf, 'v1.0', :ms)
+               CAST(:raw AS jsonb), :conf, 'v1.0', :ms)
         """), {
-            "uid":  result.usuario_id,
-            "tipo": result.tipo_fuente,
-            "ref":  result.referencia_id,
-            "raw":  json.dumps(result.skills_raw),
-            "conf": result.confianza,
-            "ms":   result.tiempo_ms,
+            "uid":  uid,
+            "tipo": tipo,
+            "ref":  ref,
+            "raw":  raw,
+            "conf": conf,
+            "ms":   ms,
         })
 
 
@@ -181,7 +201,7 @@ def upsert_aptitude(usuario_id: int, habilidad_id: int,
             INSERT INTO aptitudes_predichas
               (usuario_id, habilidad_id, aptitud, habilidades_base, confianza)
             VALUES
-              (:uid, :hid, :apt, :base::jsonb, :conf)
+              (:uid, :hid, :apt, CAST(:base AS jsonb), :conf)
             ON CONFLICT ON CONSTRAINT uq_aptitud_usuario_habilidad DO UPDATE SET
               aptitud          = EXCLUDED.aptitud,
               habilidades_base = EXCLUDED.habilidades_base,
