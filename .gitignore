@@ -1,0 +1,10 @@
+.env
+venv/
+__pycache__/
+*.pyc
+*.ckpt
+checkpoints/
+logs/
+data/embedding_cache/
+*.egg-info/
+.pytest_cache/
